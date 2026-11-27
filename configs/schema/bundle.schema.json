@@ -368,6 +368,15 @@
         "config": {
           "type": "string"
         },
+        "decay": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["half_life"],
+          "properties": {
+            "half_life": {"type": "number", "exclusiveMinimum": 0},
+            "variation": {"type": "number", "minimum": 0}
+          }
+        },
         "decay_rate": {
           "type": [
             "number",

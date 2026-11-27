@@ -52,6 +52,20 @@ permissions:
   contents: read
 
 jobs:
+  storage-experiment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - name: Compare installed CLI observations with the reference
+        working-directory: ${{ runner.temp }}
+        run: |
+          python "$GITHUB_WORKSPACE/scripts/verify_storage_experiment.py" storage-run
+          cmp storage-run/observations.json "$GITHUB_WORKSPACE/artifacts/experiments/base4-rs/observations.json"
+
   changes:
     runs-on: self-hosted
     outputs:

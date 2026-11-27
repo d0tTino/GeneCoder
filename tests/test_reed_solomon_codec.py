@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(
 @pytest.mark.parametrize("length", [8, 100_000])
 def test_rs_roundtrip_no_errors(length):
     data = os.urandom(length)
-    encoded, nsym = encode_data_rs(data, nsym=10)
+    encoded, nsym, _, _ = encode_data_rs(data, nsym=10)
     decoded, corrected = decode_data_rs(encoded, nsym)
     assert decoded == data
     assert corrected == 0
@@ -23,7 +23,7 @@ def test_rs_roundtrip_no_errors(length):
 
 def test_rs_corrects_burst_errors():
     data = b"0123456789ABCDEF"
-    encoded, nsym = encode_data_rs(data, nsym=10)
+    encoded, nsym, _, _ = encode_data_rs(data, nsym=10)
     corrupted = bytearray(encoded)
     for i in range(4):
         corrupted[i] ^= 0xFF
@@ -34,7 +34,7 @@ def test_rs_corrects_burst_errors():
 
 def test_rs_too_many_errors():
     data = b"0123456789ABCDEF"
-    encoded, nsym = encode_data_rs(data, nsym=10)
+    encoded, nsym, _, _ = encode_data_rs(data, nsym=10)
     corrupted = bytearray(encoded)
     for i in range(6):
         corrupted[i] ^= 0xFF

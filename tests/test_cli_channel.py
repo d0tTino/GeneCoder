@@ -111,7 +111,7 @@ def test_cli_illumina_profile_path(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         "read_length": 110,
         "coverage": 2,
     }
-    profile.write_text(json.dumps(params))
+    profile.write_text(json.dumps({"schema_version": 1, "name": "test", "parameters": params}))
     called: list[tuple[float, float, float, int, int]] = []
 
     from genecoder.simulators.illumina import IlluminaChannel

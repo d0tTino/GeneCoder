@@ -104,13 +104,18 @@ def _evaluate(benchmark: str, parsed: dict[str, Any], config: dict[str, Any]) ->
     baselines = config.get("baseline_snapshot", {})
     tolerances = config.get("tolerance_gates", {})
     checks: list[str] = []
-    passed = True
+    profiles = [row.get("profile") for row in parsed["results"]]
+    missing = sorted(set(baselines) - set(profiles))
+    passed = bool(profiles) and not missing and len(profiles) == len(set(profiles))
+    if not passed:
+        checks.append(f"Incomplete or duplicated measurements. Missing profiles: {missing}")
 
     for result in parsed["results"]:
         profile = str(result.get("profile", "unknown"))
         baseline = baselines.get(profile)
         if not baseline:
-            checks.append(f"{profile}: no baseline snapshot configured; skipped")
+            passed = False
+            checks.append(f"{profile}: no baseline snapshot configured")
             continue
 
         throughput = float(result.get("throughput", 0.0))

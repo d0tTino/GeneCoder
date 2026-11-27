@@ -8,20 +8,6 @@ import shutil
 import subprocess
 from typing import Callable
 
-try:  # Optional at runtime
-    from numba import njit
-except Exception:  # pragma: no cover - fallback when numba missing
-    from typing import Callable as _Callable, ParamSpec, TypeVar
-
-    P = ParamSpec("P")
-    R = TypeVar("R")
-
-    def njit(*args: object, **kwargs: object) -> _Callable[[ _Callable[P, R]], _Callable[P, R]]:
-        def wrapper(func: _Callable[P, R]) -> _Callable[P, R]:
-            return func
-
-        return wrapper
-
 from .mutation_primitives import NUCLEOTIDES, random_substitution
 from ..simulator_utils import _parse_env_options, _run_external
 
@@ -31,7 +17,6 @@ __all__ = [
 ]
 
 
-@njit(cache=True, forceobj=True)  # type: ignore[misc]
 def simulate_simple_model(sequence: str, error_rate: float, rng: random.Random) -> str:
     """Fallback Nanopore simulator used when external tools are unavailable."""
 

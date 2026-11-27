@@ -85,9 +85,7 @@ def run_decoding_pipeline(
                 f"Triple-Repeat FEC decoding for {input_file_name}: {corrected_tr} corrected, {uncorr_tr} uncorrectable errors in triplets."
             )
         except ValueError as ve:
-            logger.error(
-                f"Error during Triple-Repeat FEC decoding for {input_file_name}: {ve}. Using sequence as is for primary decode."
-            )
+            raise ValueError(f"Triple-repeat decode failed for {input_file_name}") from ve
 
     parity_errors: list[int] = []
     fec_names = [f"fec={name}" for name in FEC_REGISTRY]
@@ -154,6 +152,8 @@ def run_decoding_pipeline(
         fec_match = re.search(r"fec=([\w_]+)", header_value)
         if fec_match:
             fec_name = fec_match.group(1)
+            if fec_name not in FEC_REGISTRY and fec_name not in {"none", "triple_repeat"}:
+                raise ValueError(f"Unavailable FEC decoder: {fec_name}")
             if fec_name in FEC_REGISTRY:
                 info_match = re.search(r"fec_info=([^ ]+)", header_value)
                 info = None
@@ -206,10 +206,7 @@ def process_single_decode(
 
         batch = SequenceBatch.from_fasta(file_content_str)
         if not batch.oligos:
-            logger.info(
-                f"Error for {input_file_path}: No valid FASTA records found."
-            )
-            return
+            raise ValueError("No valid FASTA records found")
         primary_oligos = batch.primary_oligos()
         if not primary_oligos:
             primary_oligos = batch.oligos
@@ -254,9 +251,7 @@ def process_single_decode(
 
             external_sims = {"d2sim", "dnarsim", "squigulator", "desp"}
             if args.simulator in external_sims:
-                logger.warning(
-                    "%s simulation skipped during decode", args.simulator
-                )
+                raise ValueError(f"Run {args.simulator} as a separate channel stage")
             else:
                 try:
                     sequence_from_fasta = simulate_reads(
@@ -338,15 +333,9 @@ def process_single_decode(
             f"Successfully decoded '{input_file_path}' to '{final_path}'."
         )
 
-    except FileNotFoundError:
-        logger.error(f"Error for {input_file_path}: Input file not found.")
-    except IOError as e:
-        logger.error(f"Error for {input_file_path}: I/O error: {e}")
-    except ImportError as exc:
-        logger.error("Error for %s: %s", input_file_path, exc)
-        raise SystemExit(1)
-    except ValueError as exc:
-        logger.error("Error for %s: %s", input_file_path, exc)
+    except (OSError, ImportError, ValueError) as exc:
+        logger.error("Error decoding %s: %s", input_file_path, exc)
+        raise SystemExit(1) from exc
 
 
 def register_subcommand(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

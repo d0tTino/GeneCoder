@@ -8,7 +8,7 @@ import logging
 import os
 import tarfile
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from dataclasses import dataclass, fields, asdict
@@ -17,49 +17,17 @@ from typing import Any, Mapping, Sequence, cast
 import importlib.util
 
 
-def _has_jsonschema() -> bool:
-    try:
-        return importlib.util.find_spec("jsonschema") is not None
-    except (ValueError, ModuleNotFoundError):
-        return False
-
-
-_HAS_JSONSCHEMA = _has_jsonschema()
-
-if _HAS_JSONSCHEMA:
-    from jsonschema import Draft202012Validator, ValidationError
-    from jsonschema.exceptions import best_match
-else:  # pragma: no cover - used when jsonschema is unavailable
-
-    class ValidationError(Exception):
-        """Fallback validation error when jsonschema is unavailable."""
-
-    class Draft202012Validator:
-        """No-op schema validator used when jsonschema is unavailable."""
-
-        def __init__(self, _schema: object) -> None:
-            self._schema = _schema
-
-        def iter_errors(self, _instance: object):
-            return iter(())
-
-    def best_match(_errors: Sequence[ValidationError] | None) -> ValidationError | None:
-        return None
-
-
 from . import cli as cli_module
 from genecoder.formats import SequenceBatch
 from genecoder.html_report import generate_html_report
 from genecoder.metrics import metrics, set_metrics_path
 from genecoder.core import metrics as gather_metrics
 from genecoder.manifest import generate_manifest
-from genecoder.plugin_manager import CODEC_REGISTRY, FEC_REGISTRY, init_plugins
-from genecoder.simulators import SIMULATOR_REGISTRY
-from genecoder.config.loader import validate_bundle_document
+from genecoder.plugin_manager import init_plugins
+from genecoder.config.loader import load_mapping_file, validate_bundle_document
 from genecoder.synthesis import SynthesisConstraints
 from genecoder.constraints import load_constraint_policy
 from genecoder.profiles.registry import canonicalize_profile_name
-from genecoder.app import ArtifactOutputPolicy, RunPipelineRequest, RunPipelineUseCase
 from genecoder.cost_model import compute_cost_outputs, parse_cost_model_inputs
 from genecoder.results.repro_report import generate_reproducibility_report
 
@@ -118,89 +86,6 @@ def _parse_float(value: object) -> float | None:
         return float(value) if value is not None else None
     except (TypeError, ValueError):
         return None
-
-
-def _load_bundle_schema() -> dict[str, Any]:
-    schema_path = (
-        Path(__file__).resolve().parents[3]
-        / "configs"
-        / "schema"
-        / "bundle.schema.json"
-    )
-    with open(schema_path, "r", encoding="utf-8") as fh:
-        return json.load(fh)
-
-
-def _augment_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    schema = copy.deepcopy(schema)
-    defs = schema.setdefault("$defs", {})
-
-    fec_choices = set(FEC_REGISTRY.keys()) | {"triple_repeat", "hamming_7_4"}
-    fec_prop = defs.get("encode", {}).get("properties", {}).get("fec")
-    if isinstance(fec_prop, dict):
-        existing = (
-            set(fec_prop.get("enum", []))
-            if isinstance(fec_prop.get("enum"), list)
-            else set()
-        )
-        values = sorted(existing | fec_choices)
-        if values:
-            fec_prop["enum"] = values
-        else:
-            fec_prop.pop("enum", None)
-
-    simulator_choices = set(SIMULATOR_REGISTRY.keys())
-    sim_name_def = defs.get("simulatorName")
-    if isinstance(sim_name_def, dict):
-        existing = (
-            set(sim_name_def.get("enum", []))
-            if isinstance(sim_name_def.get("enum"), list)
-            else set()
-        )
-        values = sorted(existing | simulator_choices)
-        if values:
-            sim_name_def["enum"] = values
-        else:
-            sim_name_def.pop("enum", None)
-
-    return schema
-
-
-def _format_schema_error(error: ValidationError) -> str:
-    params = getattr(error, "params", {}) or {}
-    extra = params.get("additionalProperties") if isinstance(params, dict) else None
-    if error.validator == "additionalProperties":
-        extras: list[str] = []
-        if isinstance(extra, list):
-            extras = [str(item) for item in extra]
-        elif isinstance(error.instance, Mapping):
-            instance_keys = {str(k) for k in error.instance}
-            schema_props = (
-                error.schema.get("properties") if isinstance(error.schema, dict) else {}
-            )
-            allowed = (
-                {str(k) for k in schema_props}
-                if isinstance(schema_props, Mapping)
-                else set()
-            )
-            extras = sorted(instance_keys - allowed)
-        if not extras and "'" in error.message:
-            parts = [seg for seg in error.message.split("'") if seg.strip()]
-            if parts:
-                extras = [parts[0]]
-
-        if not error.path:
-            return f"Unknown top-level keys: {', '.join(extras)}"
-        section = str(error.path[0]) if error.path else ""
-        return f"Unknown {section} options: {', '.join(extras)}"
-
-    if error.validator == "type" and error.validator_value == "object" and error.path:
-        section = str(error.path[0])
-        return f"{section} section must be a mapping"
-
-    path = "".join(f"[{p!r}]" if isinstance(p, int) else f".{p}" for p in error.path)
-    prefix = path.lstrip(".") or "<root>"
-    return f"{prefix}: {error.message}"
 
 
 def _validate_bundle_config(config: Mapping[str, object], config_path: Path) -> None:
@@ -428,30 +313,6 @@ def _backfill_manifest_metrics(
     manifest_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
-def _run_bundle_pipeline_use_case(
-    *,
-    codec: str,
-    fec: str | None,
-    input_path: Path,
-    output_path: Path,
-    metrics_path: Path,
-) -> None:
-    RunPipelineUseCase().execute(
-        RunPipelineRequest(
-            codec=codec,
-            fec=fec,
-            channel="none",
-            input_path=str(input_path),
-            output_path=str(output_path),
-            artifacts=ArtifactOutputPolicy(
-                metrics_path=str(metrics_path),
-                emit_manifest=False,
-                emit_html_report=False,
-            ),
-        )
-    )
-
-
 def _run_cli(args_list: list[str]) -> None:
     try:
         cli_module.main(args_list)
@@ -495,30 +356,6 @@ def _create_archive(
     logger.info("Archive written to %s", archive_path)
 
 
-def _load_simulated_manifest(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _expand_histogram(histogram: Mapping[str, object]) -> list[int]:
-    counts: list[int] = []
-    for key, value in sorted(histogram.items(), key=lambda item: int(str(item[0]))):
-        try:
-            cov = int(key)
-            repetitions = int(value)
-        except (TypeError, ValueError):
-            continue
-        if repetitions <= 0:
-            continue
-        counts.extend([cov] * repetitions)
-    return counts
-
-
 def _derive_constraints(
     enc_cfg: Mapping[str, object] | None, sim_cfg: Mapping[str, object] | None
 ) -> SynthesisConstraints | None:
@@ -536,12 +373,7 @@ def _derive_constraints(
 
     if not params:
         return None
-    try:
-        policy = load_constraint_policy(params)
-        return SynthesisConstraints.from_policy(policy)
-    except Exception:
-        logger.warning("Ignoring invalid synthesis constraints in bundle config")
-        return None
+    return SynthesisConstraints.from_policy(load_constraint_policy(params))
 
 
 def _constraints_limits(
@@ -568,17 +400,10 @@ def _write_decoded_metrics(
     emit_manifest_report: bool = False,
 ) -> None:
     constraints = _derive_constraints(enc_cfg, sim_cfg)
-    try:
-        batch = SequenceBatch.from_fasta(simulated_path.read_text(encoding="utf-8"))
-        sequences = [ol.sequence for ol in batch.oligos] or [batch.primary_sequence()]
-    except Exception:
-        sequences = [simulated_path.read_text(encoding="utf-8").strip()]
-        sequences = [seq for seq in sequences if seq]
-        if not sequences:
-            sequences = [""]
-
+    batch = SequenceBatch.from_fasta(simulated_path.read_text(encoding="utf-8"))
+    sequences = [ol.sequence for ol in batch.oligos]
     manifest_path = simulated_path.with_suffix(".manifest.json")
-    manifest_data = _load_simulated_manifest(manifest_path)
+    manifest_data = json.loads(manifest_path.read_text()) if sim_cfg else {}
 
     stages_raw = manifest_data.get("stages", [])
     stage_metadata: list[dict[str, Any]] = []
@@ -614,16 +439,9 @@ def _write_decoded_metrics(
                 continue
             histogram[str(cov)] = histogram.get(str(cov), 0) + max(cnt, 0)
 
-    coverage_counts = _expand_histogram(histogram)
-    if not coverage_counts:
-        coverage_counts = [1] * len(sequences)
-
-    dropout_flags = [cov <= 0 for cov in coverage_counts]
-    if len(dropout_flags) < len(sequences):
-        dropout_flags.extend([False] * (len(sequences) - len(dropout_flags)))
-    elif len(dropout_flags) > len(sequences):
-        dropout_flags = dropout_flags[: len(sequences)]
-        coverage_counts = coverage_counts[: len(sequences)]
+    strand_stats = manifest_data.get("oligos", [])
+    coverage_counts = [s["coverage"] for s in strand_stats]
+    dropout_flags = [s["dropout"] for s in strand_stats]
 
     dropout_data = manifest_data.get("dropout", {})
     dropout_count = 0
@@ -687,6 +505,15 @@ def _write_decoded_metrics(
         dropout_flags=dropout_flags,
     )
 
+    metrics_data["recovery"] = {
+        "exact": original_bytes == decoded_bytes,
+        "input_sha256": hashlib.sha256(original_bytes).hexdigest(),
+        "decoded_sha256": hashlib.sha256(decoded_bytes).hexdigest(),
+        "decoder_input_sha256": hashlib.sha256(simulated_path.read_bytes()).hexdigest(),
+    }
+
+    logger.info("Exact recovery for %s: %s", original_path, original_bytes == decoded_bytes)
+
     constraint_limits = _constraints_limits(constraints)
     if constraint_limits:
         metrics_data.setdefault("constraint_violations", {}).setdefault(
@@ -695,7 +522,7 @@ def _write_decoded_metrics(
 
     oligo_metrics = metrics_data.setdefault("oligo_metrics", {})
     oligo_metrics["coverage_counts"] = coverage_counts
-    oligo_metrics.setdefault("dropout_flags", dropout_flags)
+    oligo_metrics["dropout_flags"] = dropout_flags
 
     channel_config = {}
     pipeline_cfg = {}
@@ -720,7 +547,7 @@ def _write_decoded_metrics(
     histogram_str = {key: int(value) for key, value in histogram.items()}
 
     channel_metrics: dict[str, Any] = {
-        "name": "pipeline",
+        "name": "pipeline" if sim_cfg else "none",
         "dropout": {"count": dropout_count, "fraction": dropout_fraction},
         "coverage": {
             "average": average_cov_float,
@@ -919,15 +746,10 @@ def _run_single_bundle(
     if metrics_override:
         set_metrics_path(metrics_override)
 
-    with open(config_path, "r", encoding="utf-8") as fh:
-        try:
-            config = yaml.safe_load(fh.read()) or {}
-        except yaml.YAMLError as exc:  # pragma: no cover - invalid YAML path
-            logger.error("Invalid YAML in %s: %s", config_path, exc)
-            raise SystemExit(1)
-
-    if not isinstance(config, dict):
-        raise TypeError("Top level YAML must be a mapping")
+    try:
+        config = load_mapping_file(config_path)
+    except ValueError as exc:
+        raise ValueError(f"Invalid YAML or JSON in {config_path}: {exc}") from exc
 
     _validate_bundle_config(config, config_path)
 
@@ -994,52 +816,6 @@ def _run_single_bundle(
         raise TypeError("decode section must be a mapping")
 
     hash_dir = cache_dir / config_hash
-    if hash_dir.exists() and not dry_run:
-        logger.info("Cached result found in %s", hash_dir)
-        run_dirs = sorted(hash_dir.iterdir())
-        if not run_dirs:
-            raise RuntimeError(f"Cache directory {hash_dir} is empty")
-        run_dir = run_dirs[-1]
-        summary_path = _write_summary_file(
-            run_dir,
-            config_hash,
-            author=author,
-            description=description,
-            config_name=config_name,
-            channel_profile=_extract_channel_profile(sim_cfg_raw),
-            ecc_type=str(_effective_fec(enc_cfg)) if _effective_fec(enc_cfg) else None,
-            ecc_status=ecc_status,
-            ecc_warning=ecc_warning,
-            metrics_target=metrics_override or metrics.path,
-        )
-        if export_archive:
-            _create_archive(
-                run_dir,
-                export_archive,
-                config_hash,
-                author,
-                description,
-                batch_metadata=None,
-                config_name=config_name,
-                channel_profile=_extract_channel_profile(sim_cfg_raw),
-                ecc_type=str(_effective_fec(enc_cfg))
-                if _effective_fec(enc_cfg)
-                else None,
-                ecc_status=ecc_status,
-                ecc_warning=ecc_warning,
-                metrics_target=metrics_override or metrics.path,
-            )
-        _launch_dashboard_if_requested(launch_dashboard, metrics_override)
-        return BundleRunResult(
-            config_path=config_path,
-            config_hash=config_hash,
-            run_dir=run_dir,
-            config_name=config_name,
-            channel_profile=_extract_channel_profile(sim_cfg_raw),
-            ecc_type=str(_effective_fec(enc_cfg)) if _effective_fec(enc_cfg) else None,
-            summary_path=summary_path,
-        )
-
     constraints = _derive_constraints(
         enc_cfg, sim_cfg_raw if isinstance(sim_cfg_raw, dict) else None
     )
@@ -1048,8 +824,9 @@ def _run_single_bundle(
         enc_cfg["gc_max"] = constraints.gc_max
         enc_cfg["max_homopolymer"] = constraints.max_homopolymer
 
-    timestamp = datetime.utcnow().strftime("%Y%m%d-%H%M%S")
-    run_dir = hash_dir / timestamp
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    hash_dir.mkdir(exist_ok=True)
+    run_dir = Path(tempfile.mkdtemp(dir=hash_dir, prefix=timestamp + "-"))
     encoded_dir = run_dir / "encoded"
     simulated_dir = run_dir / "simulated"
     decoded_dir = run_dir / "decoded"
@@ -1108,6 +885,9 @@ def _run_single_bundle(
         {"input_files", "method", "fec", "gc_min", "gc_max", "max_homopolymer"},
     )
     enc_args += ["--output-dir", str(encoded_dir)]
+    names = [Path(p).name for p in enc_cfg.get("input_files", [])]
+    if len(set(names)) != len(names):
+        raise ValueError("Bundle input filenames must be distinct")
     _run_cli(enc_args)
 
     original_inputs = [Path(p) for p in enc_cfg.get("input_files", [])]
@@ -1119,8 +899,8 @@ def _run_single_bundle(
     }
     batch_summary: dict[str, object] = {}
     for fasta_path in input_files:
-        if not fasta_path.exists():
-            continue
+        if not fasta_path.is_file():
+            raise RuntimeError(f"Encoder produced no output at {fasta_path}")
         try:
             batch = SequenceBatch.from_fasta(fasta_path.read_text(encoding="utf-8"))
         except ValueError as exc:
@@ -1161,31 +941,6 @@ def _run_single_bundle(
             json.dump(batch_summary, fh, indent=2)
 
     sim_cfg = sim_cfg_raw if isinstance(sim_cfg_raw, dict) else None
-    if fec_downgraded and isinstance(sim_cfg, dict):
-        simulators = sim_cfg.get("simulators")
-        if isinstance(simulators, list):
-            updated: list[object] = []
-            for entry in simulators:
-                if isinstance(entry, str):
-                    name = entry
-                    params: dict[str, object] = {"name": name}
-                elif isinstance(entry, dict):
-                    name = str(entry.get("name", ""))
-                    params = dict(entry)
-                else:
-                    updated.append(entry)
-                    continue
-
-                lowered = name.lower()
-                if lowered in {"insilicoseq", "illumina_insilicoseq"}:
-                    params.setdefault("error_rate", 0.0)
-                elif lowered in {"illumina", "illumina_builtin", "illumina_d2sim"}:
-                    params.setdefault("substitution_rate", 0.0)
-                    params.setdefault("insertion_rate", 0.0)
-                    params.setdefault("deletion_rate", 0.0)
-                updated.append(params)
-            sim_cfg = dict(sim_cfg)
-            sim_cfg["simulators"] = updated
     if sim_cfg:
         simulated_dir.mkdir(parents=True, exist_ok=True)
         new_inputs = []
@@ -1196,22 +951,9 @@ def _run_single_bundle(
         if (
             isinstance(sim_cfg, dict)
             and "config" not in sim_cfg
-            and {
-                key
-                for key in sim_cfg
-                if key not in {f.name for f in fields(ChannelArgs)}
-            }
+            and (set(sim_cfg) <= {"simulators", "sub_prob", "ins_prob", "del_prob", "seed"}
+                 or set(sim_cfg) - {f.name for f in fields(ChannelArgs)})
         ):
-            try:  # Optional dependency – mirror channel CLI behaviour
-                import yaml  # type: ignore
-            except Exception:  # pragma: no cover - optional dependency fallback
-                from genecoder.plugin_manager import yaml as yaml_module
-
-                if yaml_module is None:  # pragma: no cover - defensive
-                    raise
-
-                yaml = yaml_module
-
             for f in input_files:
                 out_f = simulated_dir / f.name
                 channel_config = copy.deepcopy(sim_cfg)
@@ -1227,9 +969,6 @@ def _run_single_bundle(
                 try:
                     _run_cli(["channel", "run", str(config_inline_path)])
                     new_inputs.append(out_f)
-                except ValueError as exc:
-                    logger.warning("Channel simulation failed: %s", exc)
-                    new_inputs.append(f)
                 finally:
                     try:
                         os.unlink(config_inline_path)
@@ -1245,66 +984,36 @@ def _run_single_bundle(
                     "--output-file",
                     str(out_f),
                 ]
-                try:
-                    _run_cli(sim_args)
-                    new_inputs.append(out_f)
-                except ValueError as exc:
-                    logger.warning("Channel simulation failed: %s", exc)
-                    new_inputs.append(f)
+                _run_cli(sim_args)
+                new_inputs.append(out_f)
 
         input_files = new_inputs
 
     if dec_cfg:
-        decode_method = dec_cfg.get("method") if isinstance(dec_cfg, dict) else None
-        can_use_canonical_path = (
-            sim_cfg is None
-            and isinstance(decode_method, str)
-            and decode_method == enc_cfg.get("method")
-            and str(decode_method) in CODEC_REGISTRY
-        )
-
-        if can_use_canonical_path:
-            for original in original_inputs:
-                decoded_file = decoded_dir / f"{Path(original).stem}_decoded.bin"
-                decoded_file.parent.mkdir(parents=True, exist_ok=True)
-                _run_bundle_pipeline_use_case(
-                    codec=str(enc_cfg.get("method")),
-                    fec=_effective_fec(enc_cfg),
-                    input_path=Path(original),
-                    output_path=decoded_file,
-                    metrics_path=decoded_file.with_suffix(".json"),
-                )
-                _write_decoded_metrics(
-                    Path(original),
-                    Path(original),
-                    decoded_file,
-                    enc_cfg,
-                    None,
-                    emit_manifest_report=emit_manifest_report,
-                )
-        else:
-            dec_args = _simple_args("decode", dec_cfg, {"method"})
-            dec_args += ["--input-files"] + [str(p) for p in input_files]
-            dec_args += ["--output-dir", str(decoded_dir)]
-            _run_cli(dec_args)
-
-            for original, simulated in zip(original_inputs, input_files):
-                decoded_file = decoded_dir / (Path(simulated).stem + "_decoded.bin")
-                if not decoded_file.exists():
-                    logger.warning(
-                        "Decoded output missing for %s; writing placeholder metrics",
-                        simulated,
-                    )
-                    decoded_file.parent.mkdir(parents=True, exist_ok=True)
-                    decoded_file.write_bytes(b"")
-                _write_decoded_metrics(
-                    original,
-                    Path(simulated),
-                    decoded_file,
-                    enc_cfg,
-                    sim_cfg if isinstance(sim_cfg, dict) else None,
-                    emit_manifest_report=emit_manifest_report,
-                )
+        dec_args = _simple_args("decode", dec_cfg, {"method"})
+        for original, simulated in zip(original_inputs, input_files):
+            try:
+                _run_cli(dec_args + ["--input-files", str(simulated), "--output-dir", str(decoded_dir)])
+            except SystemExit as exc:
+                failure = {
+                    "stage": "decode", "exit_code": exc.code,
+                    "decoder_input": str(simulated.relative_to(run_dir)),
+                    "decoder_input_sha256": hashlib.sha256(simulated.read_bytes()).hexdigest(),
+                    "input_sha256": hashlib.sha256(original.read_bytes()).hexdigest(),
+                }
+                (run_dir / "failure.json").write_text(json.dumps(failure, indent=2))
+                raise
+            decoded_file = decoded_dir / (Path(simulated).stem + "_decoded.bin")
+            if not decoded_file.exists():
+                raise RuntimeError(f"Decoder produced no output for {simulated}")
+            _write_decoded_metrics(
+                original,
+                Path(simulated),
+                decoded_file,
+                enc_cfg,
+                sim_cfg if isinstance(sim_cfg, dict) else None,
+                emit_manifest_report=emit_manifest_report,
+            )
 
     if emit_repro_report:
         run_artifacts = sorted(run_dir.glob("decoded/*.json"))

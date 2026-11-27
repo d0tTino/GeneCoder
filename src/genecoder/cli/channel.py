@@ -13,13 +13,13 @@ from typing import Sequence, Dict, Any, Mapping
 
 
 from genecoder.formats import SequenceBatch
-from genecoder.simulators import SIMULATOR_REGISTRY
+from genecoder.simulators import BatchSimulatorAdapter, SIMULATOR_REGISTRY
 from genecoder.channel_engine import ChannelPipeline
 from genecoder.channel_config import ChannelConfig
 from genecoder.channels.base import BaseChannel
-from genecoder.synthesis import SynthesisConstraints, validate_sequence
-from genecoder.constraints import ConstraintEngine, ConstraintRepairPipeline, load_constraint_policy
+from genecoder.constraints import ConstraintEngine, load_constraint_policy
 from genecoder.simulators.error_mutation import introduce_errors
+from genecoder.simulators.error_metrics import MutationObservation
 from genecoder.simulators.channel_cli_adapter import (
     adapt_channel_options_to_simulators,
     apply_run_indel_profile_compat,
@@ -167,6 +167,8 @@ def _apply_simulators(
                 logger.error("Unknown simulator: %s", name)
                 raise SystemExit(1)
             channel_template = SIMULATOR_REGISTRY[name]
+            if isinstance(channel_template, BatchSimulatorAdapter):
+                channel_template = channel_template.delegate
             clean_params, stage, options = _extract_stage_parameters(params)
             stage_info: dict[str, Any] = {"name": name}
             if clean_params:
@@ -275,49 +277,12 @@ def _simulate_probabilities(
             rng = random.Random(seed + idx)
         else:
             rng = random.Random(base_rng.random())
-        attempts = 0
-        while True:
-            mutated_seq = introduce_errors(
-                original.sequence,
-                substitution_prob=sub_prob,
-                insertion_prob=ins_prob,
-                deletion_prob=del_prob,
-                rng=rng,
-            )
-            subs, ins, dels = _count_errors(original.sequence, mutated_seq)
-            attempts += 1
-            if (
-                attempts >= 50
-                or ins_prob == 0.0
-                and del_prob == 0.0
-                or ins != 0
-                or dels != 0
-            ):
-                break
-        if ins == 0 and dels == 0 and (ins_prob > 0 or del_prob > 0):
-            seq_list = list(mutated_seq)
-            if del_prob >= ins_prob and seq_list:
-                pos = rng.randrange(len(seq_list))
-                seq_list.pop(pos)
-                dels = 1
-            else:
-                pos = rng.randrange(len(seq_list) + 1)
-                seq_list.insert(pos, rng.choice("ATGC"))
-                ins = 1
-            mutated_seq = "".join(seq_list)
-        if (
-            (ins_prob > 0 or del_prob > 0)
-            and len(mutated_seq) == len(original.sequence)
-            and mutated_seq
-        ):
-            seq_list = list(mutated_seq)
-            if del_prob >= ins_prob and len(seq_list) > 1:
-                pos = rng.randrange(len(seq_list))
-                seq_list.pop(pos)
-            else:
-                pos = rng.randrange(len(seq_list) + 1)
-                seq_list.insert(pos, rng.choice("ATGC"))
-            mutated_seq = "".join(seq_list)
+        observed = MutationObservation()
+        mutated_seq = introduce_errors(
+            original.sequence, substitution_prob=sub_prob, insertion_prob=ins_prob,
+            deletion_prob=del_prob, rng=rng, observation=observed,
+        )
+        subs, ins, dels = observed.substitutions, observed.insertions, observed.deletions
         oligo.sequence = mutated_seq
         oligo.metadata[RESULT_COVERAGE_KEY] = "1"
         oligo.metadata[RESULT_DROPOUT_FLAG_KEY] = bool_to_str(False)
@@ -384,13 +349,20 @@ def process_channel(
         raise SystemExit(1)
 
     policy = load_constraint_policy(constraints if constraints else None, fallback={"gc_min": 0.0, "gc_max": 1.0})
-    synth = SynthesisConstraints.from_policy(policy)
     constraint_engine = ConstraintEngine(policy.to_rule_set())
-    repair_pipeline = ConstraintRepairPipeline(policy)
+    for oligo in batch.oligos:
+        length = len(oligo.sequence)
+        if ("min_length" in constraints and length < policy.min_length
+                or "max_length" in constraints and length > policy.max_length):
+            raise ValueError(f"Input {oligo.oligo_id} is outside the requested length range")
+
 
     cfg = config or ChannelConfig()
     stage_metadata: list[dict[str, Any]] = []
+    run_context = make_run_context(global_seed=seed)
     if simulators:
+        if any((sub_prob, ins_prob, del_prob)):
+            raise ValueError("Choose named simulators or explicit base mutation probabilities")
         processed_batch, stage_metadata = _apply_simulators(
             batch, simulators, config=cfg, seed=seed
         )
@@ -400,7 +372,7 @@ def process_channel(
             sub_prob=sub_prob,
             ins_prob=ins_prob,
             del_prob=del_prob,
-            seed=seed,
+            seed=run_context.simulate_seed,
         )
 
     total_len = sum(len(ol.sequence) for ol in processed_batch.oligos)
@@ -423,22 +395,13 @@ def process_channel(
         }
         if dropout or synth_fail:
             continue
-        repaired = repair_pipeline.run(processed.sequence)
-        if repaired.repair is not None:
-            processed.sequence = repaired.sequence
-            processed.metadata["constraint_repair"] = {
-                "strategy": repaired.repair.strategy,
-                "changes": len(repaired.repair.changes),
-                "reason": repaired.repair.reason,
-            }
         post_report = constraint_engine.validate(processed.sequence)
         processed.metadata["constraint_report_post"] = {
             "count": post_report.count,
             "score": post_report.score,
             "violations": [v.rule_id for v in post_report.violations],
         }
-        if not validate_sequence(processed.sequence, synth):
-            raise ValueError("Sequence violates synthesis constraints")
+
         totals_json = processed.metadata.get(RESULT_MUTATION_TOTALS_KEY)
         totals = None
         if totals_json:
@@ -455,7 +418,7 @@ def process_channel(
             sub_total += s
             ins_total += i
             del_total += d
-        logger.info("Sequence satisfies synthesis constraints")
+
 
     fasta_out = processed_batch.to_fasta(line_width=80)
     os.makedirs(os.path.dirname(output_file) or ".", exist_ok=True)
@@ -511,6 +474,12 @@ def process_channel(
     manifest = {
         "file": os.path.basename(Path(input_file).as_posix()),
         "simulators": manifest_simulators,
+        "oligos": [
+            {"id": oligo.oligo_id, "coverage": int(oligo.metadata[RESULT_COVERAGE_KEY]),
+             "dropout": _is_flag_true(oligo.metadata, RESULT_DROPOUT_FLAG_KEY)}
+            for oligo in processed_batch.oligos if RESULT_COVERAGE_KEY in oligo.metadata
+        ],
+        "mutation_count_basis": "stage_reported" if simulators else "sampled_events",
         "probabilities": {
             "sub_prob": sub_prob,
             "ins_prob": ins_prob,
@@ -538,7 +507,6 @@ def process_channel(
             "fraction": synthesis_fraction,
         },
     }
-    run_context = make_run_context(global_seed=seed)
     sim_seed = run_context.simulate_seed
     if sim_seed is not None:
         manifest["simulator_seed"] = sim_seed

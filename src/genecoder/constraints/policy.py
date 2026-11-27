@@ -125,9 +125,9 @@ class ConstraintPolicy:
 
     def validate(self) -> None:
         if self.min_length <= 0 or self.max_length <= 0:
-            raise ValueError("length window must be positive")
+            raise ValueError("min_length and max_length must be positive")
         if self.min_length > self.max_length:
-            raise ValueError("min_length cannot exceed max_length")
+            raise ValueError("min_length cannot be greater than max_length")
         if not 0 <= self.gc_min <= 1 or not 0 <= self.gc_max <= 1:
             raise ValueError("gc_min/gc_max must be between 0 and 1")
         if self.gc_min > self.gc_max:

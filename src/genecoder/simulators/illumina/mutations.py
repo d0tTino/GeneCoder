@@ -4,20 +4,6 @@ from __future__ import annotations
 from typing import Dict, Sequence
 import random
 
-try:  # Optional at runtime
-    from numba import njit
-except Exception:  # pragma: no cover - fallback when numba missing
-    from typing import Callable, TypeVar, ParamSpec
-
-    P = ParamSpec("P")
-    R = TypeVar("R")
-
-    def njit(*args: object, **kwargs: object) -> Callable[[Callable[P, R]], Callable[P, R]]:  # type: ignore[misc]
-        def wrapper(func: Callable[P, R]) -> Callable[P, R]:
-            return func
-
-        return wrapper
-
 from ..mutation_primitives import NUCLEOTIDES, random_substitution
 from ..error_metrics import MutationObservation
 
@@ -25,17 +11,19 @@ from ..error_metrics import MutationObservation
 __all__ = ["mutate_read"]
 
 
-@njit(cache=True, forceobj=True)  # type: ignore[misc]
-def _mutate_read_jit(
+def mutate_read(
     read: str,
     quality: Sequence[float] | None,
+    rng: random.Random,
+    *,
     substitution_rate: float,
     insertion_rate: float,
     deletion_rate: float,
     context_errors: Dict[str, float],
-    rng: random.Random,
     observation: MutationObservation | None = None,
 ) -> str:
+    """Return a mutated ``read`` using the configured error rates."""
+
     mutated: list[str] = []
     subs = 0
     ins = 0
@@ -67,28 +55,3 @@ def _mutate_read_jit(
     if observation is not None:
         observation.extend(subs, ins, dels, len(read))
     return "".join(mutated)
-
-
-def mutate_read(
-    read: str,
-    quality: Sequence[float] | None,
-    rng: random.Random,
-    *,
-    substitution_rate: float,
-    insertion_rate: float,
-    deletion_rate: float,
-    context_errors: Dict[str, float],
-    observation: MutationObservation | None = None,
-) -> str:
-    """Return a mutated ``read`` using the configured error rates."""
-
-    return _mutate_read_jit(
-        read,
-        quality,
-        substitution_rate,
-        insertion_rate,
-        deletion_rate,
-        context_errors,
-        rng,
-        observation,
-    )

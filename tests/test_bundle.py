@@ -40,7 +40,7 @@ def test_bundle_unknown_section(tmp_path: Path) -> None:
     cfg_path.write_text(yaml.safe_dump(cfg))
     res = run_cli_command(["bundle", "run", str(cfg_path), "--cache-dir", str(tmp_path / "runs")])
     assert res.returncode != 0
-    assert "Unknown top-level keys" in res.stderr
+    assert "bogus" in res.stderr
 
 
 def test_bundle_bad_section_type(tmp_path: Path) -> None:
@@ -49,7 +49,7 @@ def test_bundle_bad_section_type(tmp_path: Path) -> None:
     path.write_text(yaml.safe_dump(cfg))
     res = run_cli_command(["bundle", "run", str(path), "--cache-dir", str(tmp_path / "runs")])
     assert res.returncode != 0
-    assert "encode section must be a mapping" in res.stderr
+    assert "encode" in res.stderr and "object" in res.stderr
 
 
 def test_bundle_unknown_encode_option(tmp_path: Path) -> None:
@@ -67,11 +67,11 @@ def test_bundle_unknown_encode_option(tmp_path: Path) -> None:
     p.write_text(yaml.safe_dump(cfg))
     res = run_cli_command(["bundle", "run", str(p), "--cache-dir", str(tmp_path / "runs")])
     assert res.returncode != 0
-    assert "Unknown encode options" in res.stderr
+    assert "bogus" in res.stderr
 
 
 def test_bundle_caching_manifest(tmp_path: Path) -> None:
-    """Second run should use cached results and manifest has metrics."""
+    """Every invocation reads the current input and records its result."""
     inp = tmp_path / "msg.txt"
     inp.write_text("hello")
 
@@ -100,11 +100,11 @@ def test_bundle_caching_manifest(tmp_path: Path) -> None:
     for key in ["original_size", "dna_length", "compression_ratio", "bits_per_nt"]:
         assert key in metrics
 
+    inp.write_bytes(b"changed")
     second = run_cli_command(["bundle", "run", str(cfg), "--cache-dir", str(cache)])
     assert second.returncode == 0, second.stderr
-    assert "Cached result found" in second.stdout
-
-    assert sorted(root.iterdir()) == runs
+    new_run, = set(root.iterdir()) - set(runs)
+    assert (new_run / "decoded/msg.txt_decoded.bin").read_bytes() == b"changed"
 
 
 def test_bundle_export_archive(tmp_path: Path) -> None:
@@ -138,7 +138,7 @@ def test_bundle_export_archive(tmp_path: Path) -> None:
     assert "ecc" in data
 
 
-def test_bundle_export_archive_cached(tmp_path: Path) -> None:
+def test_bundle_export_archive_fresh_runs(tmp_path: Path) -> None:
     inp = tmp_path / "msg.txt"
     inp.write_text("cache")
     cfg = {
@@ -159,12 +159,13 @@ def test_bundle_export_archive_cached(tmp_path: Path) -> None:
         ["bundle", "run", str(cfg_path), "--cache-dir", str(cache), "--export-archive", str(second_archive)]
     )
     assert second.returncode == 0, second.stderr
-    assert "Cached result found" in second.stdout
 
     import tarfile
 
     with tarfile.open(first_archive, "r:gz") as t1, tarfile.open(second_archive, "r:gz") as t2:
-        assert sorted(t1.getnames()) == sorted(t2.getnames())
+        for archive in (t1, t2):
+            decoded, = [m for m in archive.getmembers() if m.name.endswith("_decoded.bin")]
+            assert archive.extractfile(decoded).read() == inp.read_bytes()
 
 
 def test_bundle_archive_metadata(tmp_path: Path) -> None:
@@ -274,3 +275,20 @@ def test_bundle_sweep_multiple_configs(tmp_path: Path) -> None:
 
     # Distinct caches should be created for each config
     assert run_one_root != run_two_root
+
+
+def test_failed_run_cannot_satisfy_retry(tmp_path: Path) -> None:
+    payload = tmp_path / "later.bin"
+    config = tmp_path / "bundle.json"
+    config.write_text(json.dumps({
+        "encode": {"method": "base4_direct", "input_files": [str(payload)]},
+        "decode": {"method": "base4_direct"},
+    }))
+    cache = tmp_path / "runs"
+    command = ["bundle", "run", str(config), "--cache-dir", str(cache)]
+    assert run_cli_command(command).returncode != 0
+    assert run_cli_command(command).returncode != 0
+    payload.write_bytes(bytes(range(256)))
+    assert run_cli_command(command).returncode == 0
+    decoded, = cache.glob("*/*/decoded/*_decoded.bin")
+    assert decoded.read_bytes() == payload.read_bytes()

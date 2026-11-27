@@ -6,20 +6,6 @@ import json
 import random
 from typing import Dict, Iterable, Protocol, Sequence, Tuple
 
-try:  # Optional at runtime
-    from numba import njit
-except Exception:  # pragma: no cover - fallback when numba missing
-    from typing import Callable, ParamSpec, TypeVar
-
-    P = ParamSpec("P")
-    R = TypeVar("R")
-
-    def njit(*args: object, **kwargs: object) -> Callable[[Callable[P, R]], Callable[P, R]]:
-        def wrapper(func: Callable[P, R]) -> Callable[P, R]:
-            return func
-
-        return wrapper
-
 from .mutation_primitives import NUCLEOTIDES, random_substitution
 from ..formats import SequenceBatch
 from ..random_utils import make_rng
@@ -75,7 +61,6 @@ class NanoporeBatchProtocol(Protocol):
     ) -> str: ...
 
 
-@njit(cache=True, forceobj=True)  # type: ignore[misc]
 def mutate_read_jit(
     read: str,
     quality: Sequence[float] | None,

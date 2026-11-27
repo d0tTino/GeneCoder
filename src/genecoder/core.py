@@ -555,88 +555,80 @@ def metrics(
 
     success = 1.0 if decoded == original_data else 0.0
     constraint_violations: Dict[str, Any]
-    try:
-        from .synthesis import SynthesisConstraints
+    from .synthesis import SynthesisConstraints
 
-        constraint_limits = constraints if constraints is not None else SynthesisConstraints()
-        engine = constraint_limits.to_engine()
-        violation_records: list[dict[str, Any]] = []
-        type_counts: Counter[str] = Counter()
+    constraint_limits = constraints if constraints is not None else SynthesisConstraints()
+    engine = constraint_limits.to_engine()
+    violation_records: list[dict[str, Any]] = []
+    type_counts: Counter[str] = Counter()
 
-        target_oligos: list[tuple[int, str, dict[str, Any]]] = []
-        if batch is not None:
-            for idx, oligo in enumerate(primary_oligos, start=1):
-                sequence_id = (
-                    oligo.metadata.get("oligo_id")
-                    or oligo.metadata.get("sequence_id")
-                    or oligo.oligo_id
-                    or oligo.metadata.get("oligo_index")
-                    or f"oligo-{idx}"
-                )
-                info: dict[str, Any] = {
-                    "sequence_id": str(sequence_id),
-                    "oligo_index": oligo.metadata.get("oligo_index") or str(idx),
+    target_oligos: list[tuple[int, str, dict[str, Any]]] = []
+    if batch is not None:
+        for idx, oligo in enumerate(primary_oligos, start=1):
+            sequence_id = (
+                oligo.metadata.get("oligo_id")
+                or oligo.metadata.get("sequence_id")
+                or oligo.oligo_id
+                or oligo.metadata.get("oligo_index")
+                or f"oligo-{idx}"
+            )
+            info: dict[str, Any] = {
+                "sequence_id": str(sequence_id),
+                "oligo_index": oligo.metadata.get("oligo_index") or str(idx),
+            }
+            oligo_id_val = oligo.metadata.get("oligo_id") or oligo.oligo_id
+            if oligo_id_val is not None:
+                info["oligo_id"] = str(oligo_id_val)
+            target_oligos.append((idx, oligo.sequence, info))
+    else:
+        for idx, sequence in enumerate(sequences, start=1):
+            info = {"sequence_id": f"sequence-{idx}", "oligo_index": str(idx)}
+            target_oligos.append((idx, sequence, info))
+
+    for idx, sequence, info in target_oligos:
+        report = engine.validate(sequence)
+        if report.count == 0:
+            continue
+        for violation in report.violations:
+            violation_type = violation.rule_id
+            if violation.rule_id == "gc_range":
+                gc_value = float(violation.details.get("gc_content", 0.0))
+                gc_min = float(violation.details.get("gc_min", 0.0))
+                gc_max = float(violation.details.get("gc_max", 1.0))
+                if gc_value < gc_min:
+                    violation_type = "gc_low"
+                elif gc_value > gc_max:
+                    violation_type = "gc_high"
+            type_counts[violation_type] += 1
+            record: dict[str, Any] = {
+                "sequence_id": info.get("sequence_id", f"oligo-{idx}"),
+                "index": idx,
+                "length": len(sequence),
+                "type": violation_type,
+                "constraint": violation.rule_id,
+                "message": violation.message,
+                "severity": violation.severity,
+                "details": violation.details,
+            }
+            if violation.location is not None:
+                record["location"] = {
+                    "start": violation.location.start,
+                    "end": violation.location.end,
                 }
-                oligo_id_val = oligo.metadata.get("oligo_id") or oligo.oligo_id
-                if oligo_id_val is not None:
-                    info["oligo_id"] = str(oligo_id_val)
-                target_oligos.append((idx, oligo.sequence, info))
-        else:
-            for idx, sequence in enumerate(sequences, start=1):
-                info = {"sequence_id": f"sequence-{idx}", "oligo_index": str(idx)}
-                target_oligos.append((idx, sequence, info))
+            if info.get("oligo_id"):
+                record["oligo_id"] = info["oligo_id"]
+            if info.get("oligo_index") is not None:
+                record["oligo_index"] = info["oligo_index"]
+            violation_records.append(record)
 
-        for idx, sequence, info in target_oligos:
-            report = engine.validate(sequence)
-            if report.count == 0:
-                continue
-            for violation in report.violations:
-                violation_type = violation.rule_id
-                if violation.rule_id == "gc_range":
-                    gc_value = float(violation.details.get("gc_content", 0.0))
-                    gc_min = float(violation.details.get("gc_min", 0.0))
-                    gc_max = float(violation.details.get("gc_max", 1.0))
-                    if gc_value < gc_min:
-                        violation_type = "gc_low"
-                    elif gc_value > gc_max:
-                        violation_type = "gc_high"
-                type_counts[violation_type] += 1
-                record: dict[str, Any] = {
-                    "sequence_id": info.get("sequence_id", f"oligo-{idx}"),
-                    "index": idx,
-                    "length": len(sequence),
-                    "type": violation_type,
-                    "constraint": violation.rule_id,
-                    "message": violation.message,
-                    "severity": violation.severity,
-                    "details": violation.details,
-                }
-                if violation.location is not None:
-                    record["location"] = {
-                        "start": violation.location.start,
-                        "end": violation.location.end,
-                    }
-                if info.get("oligo_id"):
-                    record["oligo_id"] = info["oligo_id"]
-                if info.get("oligo_index") is not None:
-                    record["oligo_index"] = info["oligo_index"]
-                violation_records.append(record)
-
-        opportunities = max(1, sum(len(sequence) for _, sequence, _ in target_oligos))
-        constraint_violations = {
-            "count": len(violation_records),
-            "pressure": len(violation_records) / opportunities,
-            "violations": violation_records,
-            "type_counts": dict(type_counts),
-            "limits": engine.rules.limits(),
-        }
-    except Exception:  # pragma: no cover - optional dependency
-        constraint_violations = {
-            "count": 0,
-            "violations": [],
-            "type_counts": {},
-            "limits": {},
-        }
+    opportunities = max(1, sum(len(sequence) for _, sequence, _ in target_oligos))
+    constraint_violations = {
+        "count": len(violation_records),
+        "pressure": len(violation_records) / opportunities,
+        "violations": violation_records,
+        "type_counts": dict(type_counts),
+        "limits": engine.rules.limits(),
+    }
 
     per_oligo_gc = [calculate_gc_content(seq) for seq in sequences]
     per_oligo_hp = [get_max_homopolymer_length(seq) for seq in sequences]

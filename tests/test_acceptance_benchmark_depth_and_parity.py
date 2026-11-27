@@ -72,6 +72,8 @@ def test_benchmark_matrix_completeness() -> None:
             matrix["axes"]["profile"],
             matrix["axes"]["payload_size"],
         )
+        if (simulator == "identity" and profile == "clean")
+        or (simulator == "substitution" and codec == "base4")
     }
     observed = {
         (

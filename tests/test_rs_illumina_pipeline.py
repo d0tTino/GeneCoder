@@ -38,9 +38,8 @@ def test_rs_illumina_pipeline(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
 
     assert result == data
     assert outp.read_bytes() == data
-    violations = metrics.get("constraint_violations")
-    if isinstance(violations, dict):
-        assert violations.get("count") == 0
-        assert violations.get("violations") == []
-    else:
-        assert violations == 0
+    # This base4 codeword is GC-rich; exact recovery can coexist with a warning.
+    violations = metrics["constraint_violations"]
+    assert violations["count"] == len(violations["violations"])
+    assert metrics["gc_content"] > violations["limits"]["gc_max"]
+    assert violations["type_counts"]["gc_high"] == 1

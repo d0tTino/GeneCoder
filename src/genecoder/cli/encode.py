@@ -443,13 +443,9 @@ def process_single_encode(
 
         return os.path.basename(input_file_path), primary_sequence
 
-    except FileNotFoundError:
-        logger.error(f"Error for {input_file_path}: Input file not found.")
-    except IOError as e:
-        logger.error(f"Error for {input_file_path}: I/O error: {e}")
-    except ImportError as exc:
-        logger.error("Error for %s: %s", input_file_path, exc)
-        raise SystemExit(1)
+    except (OSError, ImportError) as exc:
+        logger.error("Error encoding %s: %s", input_file_path, exc)
+        raise SystemExit(1) from exc
     except Exception:
         logger.exception(
             "Error for %s: Unexpected error during encoding", input_file_path

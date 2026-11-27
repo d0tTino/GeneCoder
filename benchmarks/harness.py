@@ -28,6 +28,16 @@ def _mutation_parameters(scenario: dict[str, Any]) -> dict[str, float]:
     return {key: float(scenario.get(key, 0.0)) for key in MUTATION_PARAMETER_KEYS}
 
 
+def _check_channel(scenario: dict[str, Any]) -> None:
+    mutation_params = _mutation_parameters(scenario)
+    if any(not 0 <= v <= 1 for v in mutation_params.values()):
+        raise ValueError("Mutation probabilities must be in [0, 1]")
+    if any(mutation_params[k] for k in ("insertion_prob", "deletion_prob", "dropout_prob")):
+        raise ValueError("This benchmark supports substitutions only")
+    if scenario["simulator"] == "identity" and any(mutation_params.values()):
+        raise ValueError("Identity cannot apply mutations")
+
+
 def _normalize_scenario(scenario: dict[str, Any], profile_defaults: dict[str, Any]) -> dict[str, Any]:
     normalized = dict(scenario)
     for key in MUTATION_PARAMETER_KEYS:
@@ -48,6 +58,7 @@ def _validated_scenarios(matrix: dict[str, Any]) -> list[dict[str, Any]]:
         defaults = profiles.get(profile, {})
         scenario = _normalize_scenario(raw_scenario, defaults)
         mutation_params = _mutation_parameters(scenario)
+        _check_channel(scenario)
         if profile == "noisy" and all(value == 0.0 for value in mutation_params.values()):
             raise ValueError(
                 "Invalid benchmark scenario at index "
@@ -121,6 +132,7 @@ def _scenario_id(codec: str, simulator: str, profile: str, payload_size: int, se
 
 
 def _result_from_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
+    _check_channel(scenario)
     payload_size = int(scenario["payload_size"])
     data = load_frozen_bytes(payload_size)
     decoded, encode_time, decode_time = _encode_decode(

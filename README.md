@@ -5,104 +5,28 @@
 
 GeneCoder is an educational toolkit for exploring DNA-based data storage. It provides a command line interface and a GUI for encoding and decoding files into simulated DNA sequences.
 
-For full usage instructions and additional documentation see the [docs/](docs/) directory or the hosted documentation linked above. The [MVP coverage checklist](docs/mvp_checklist.md) maps roadmap requirements to the shipped presets and example CLI commands. Developers adding new codecs, FEC backends, simulators, or visualizers can follow the [plugin development guide](docs/plugins.md) for step-by-step instructions and entry point examples.
-For the canonical shipped-vs-gap status snapshot, see [docs/product_strategy.md](docs/product_strategy.md).
-Implementation milestones and execution ownership now live in [docs/roadmap_execution.md](docs/roadmap_execution.md).
-Plugin metadata and plugin registries now enforce a conservative default license policy: `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, or `Apache-2.0`.
-For instructions on launching the GUI see the [usage guide](docs/usage.md#launching-the-flet-app).
-For a quick end-to-end demo see [docs/vertical_slice.md](docs/vertical_slice.md).
-The CLI installs two equivalent entry points, `genecli` and `genecoder`, so you can use either in the examples below and in the documentation.
-The configuration at `configs/pipeline_metrics.yaml` shows how to run the pipeline while recording metrics. Supply the metrics destination and optional extras directly via CLI flags:
+## Reproduce the storage experiment
 
-```bash
-genecli bundle run configs/pipeline_metrics.yaml \
-  --cache-dir artifacts/runs/pipeline-metrics \
-  --metrics-path artifacts/runs/pipeline-metrics/metrics.json \
-  --emit-manifest-report
+From this checkout, install GeneCoder in a fresh Python 3.12 virtual environment and run the verifier against the installed CLI:
+
+```sh
+python -m pip install .
+python scripts/verify_storage_experiment.py experiment-output
 ```
 
-Append `--launch-dashboard` to open the Streamlit dashboard for the captured metrics immediately after the run completes.
-For deployment instructions including building the React dashboard see the
-[deployment guide](docs/deployment.md).
+Choose a new output directory. The verifier keeps the input, configuration, encoded and received FASTA, CLI logs, decoder output or failure record, and a compact observations file. It uses the standard library to check the saved artifacts independently of GeneCoder’s metrics.
 
-Run multiple presets back-to-back with shared metrics and a manifest index for
-side-by-side dashboards using the new sweep helper:
+For the supplied 64-byte payload and seed, uncoded and Reed–Solomon trials changed the same two payload positions. The uncoded result differed from the input. The protected trial recovered every byte. A second protected run reproduced the received sequence. The suite also exercises rejection under severe damage, deletion, insertion and a zero-event draw.
 
-```bash
-genecli bundle sweep configs/rs_illumina_pipeline.yaml configs/fountain_nanopore_pipeline.yaml \
-  --cache-dir artifacts/runs/pipeline-sweep \
-  --metrics-path artifacts/runs/pipeline-sweep/metrics.json \
-  --manifest-index artifacts/runs/pipeline-sweep/manifest_index.json \
-  --emit-manifest-report
-```
+[Experiment protocol, measured results and limits](docs/storage_experiment.md) · [Reference observations](artifacts/experiments/base4-rs/observations.json)
 
-## End-to-End CLI Example
+## Other workflows
 
-Run the entire encode → simulate → decode loop with a single command using the gold-standard preset:
+The `genecli` and `genecoder` commands share an entry point. Bundles accept YAML or JSON. Each invocation creates a fresh run under the directory supplied to `--cache-dir`. A successful decoder can produce incorrect bytes. For completed bundles, inspect `metrics.recovery.exact` in the decoded file’s JSON sidecar.
 
-```bash
-genecli bundle run configs/gold.yaml \
-  --cache-dir artifacts/runs/gold-demo \
-  --metrics-path artifacts/runs/gold-demo/metrics.json
-```
+`configs/gold.yaml` and `configs/fountain_nanopore_pipeline.yaml` are experimental named-channel configurations. Their channels can produce reads that the decoder rejects. Optional simulators can use fallback implementations. Neither preset establishes performance on a physical sequencer. The verified experiment above uses the explicitly seeded probability channel.
 
-The preset performs GC-balanced encoding with Reed–Solomon protection, drives the MiSeq-style InSilicoSeq simulator (or the built-in Illumina fallback when `insilicoseq` is absent) and restores the payload in one pass. GeneCoder stores every artifact inside `artifacts/runs/gold-demo/<config-hash>/<timestamp>/`:
-
-- `encoded/vertical_slice.txt.fasta` plus the automatically generated `encoded/vertical_slice.txt.manifest.json` and `.batch.json` files capture each oligo and its metadata.
-- `sequence_batches.json` at the run root aggregates every emitted `SequenceBatch`, making it easy to diff runs or hand the cache to collaborators.
-- `simulated/vertical_slice.txt.fasta` holds the synthetic reads from the channel stage so you can explore MiSeq coverage patterns or re-run the decode step with tweaked options.
-- `decoded/vertical_slice.txt_decoded.bin` is the recovered payload produced by the default decode settings. Pass `--auto-ext` in the decode stage if you prefer the original `.txt` suffix in future custom configs.
-
-Turn the encode manifest into a browsable report immediately after the run to deliver the “5-minute demo” experience:
-- `encoded/message.fasta.manifest.json` captures encoding metrics (DNA length, bits per nucleotide, GC balance). Convert it
-  into a browsable report with
-  `genecli html-report --manifest encoded/message.fasta.manifest.json --output-file encoded/message_summary.html` as described in
-  the [manifest guide](docs/usage.md#manifest-files).
-- `simulated.manifest.json` stores the substitution, insertion, and deletion totals generated by `genecli channel run`. View
-  the error-rate statistics with `jq '.metrics' simulated.manifest.json` or another JSON viewer to confirm the simulated noise
-  profile before decoding.
-- `decoded.txt.json` now includes a `channel` summary highlighting dropout counts, coverage histograms, and synthesis failures
-  alongside the traditional substitution/insertion/deletion totals. Inspect the new fields with `jq '.metrics.channel'
-  decoded.txt.json`. Multi-oligo runs also emit per-strand metrics via `jq '.metrics.oligo_metrics.coverage_counts'
-  decoded.txt.json` and `jq '.metrics.oligo_metrics.dropout_flags' decoded.txt.json`, while the per-batch manifest metadata
-  (including configured dropout rates and coverage distributions) lives under `jq '.metrics.sequence_batch.metadata'
-  decoded.txt.json`.
-
-```bash
-genecli html-report \
-  --manifest gold_runs/<config-hash>/<timestamp>/encoded/vertical_slice.txt.manifest.json \
-  --output-file gold_runs/<config-hash>/<timestamp>/encoded/vertical_slice.txt.html
-```
-
-![Gold preset HTML manifest](docs/images/gold_manifest.svg)
-
-The manifest view highlights GC balance, droplet survival and homopolymer limits so you can confirm the preset behaved as expected before moving on to custom experiments. Re-run the command to refresh the cache or append `--export-archive gold_runs.tar.gz` for an easily shareable bundle complete with a `summary.json` index of cached files.
-
-### Running the Nanopore Fountain preset
-
-Recreate the second MVP path without editing YAML by running the Nanopore bundle directly (or via the sweep helper shown above):
-
-```bash
-genecli bundle run configs/fountain_nanopore_pipeline.yaml \
-  --cache-dir artifacts/runs/nanopore-demo \
-  --metrics-path artifacts/runs/nanopore-demo/metrics.json
-```
-
-You can also run the documented sweep command to keep runs side-by-side:
-
-```bash
-genecli bundle sweep configs/rs_illumina_pipeline.yaml configs/fountain_nanopore_pipeline.yaml \
-  --cache-dir artifacts/runs/bundle-sweep \
-  --metrics-path artifacts/runs/bundle-sweep/metrics.json
-```
-
-This preset uses GC-balanced encoding with **Fountain** forward error correction (`encode.fec: fountain`) and drives the Nanopore simulator with the **R10.4** channel profile (`pipeline.nanopore_profile: r10.4`). GeneCoder writes the artifacts to `artifacts/runs/nanopore-demo/<config-hash>/<timestamp>/` (or the `artifacts/runs/bundle-sweep/` cache if sweeping):
-
-- `encoded/` contains the GC-balanced oligo payloads and manifest metadata so you can compare Fountain versus the gold preset FEC side-by-side.
-- `simulated/` includes the Nanopore **R10.4** reads plus `simulated.manifest.json` for the run-level stats (substitution/indel rates, channel parameters, and read summaries).
-- `decoded/` holds decoded outputs and the manifest JSON with coverage histograms and dropout flags, along with per-oligo metrics for the Nanopore pipeline.
-
-Use the sweep command to populate a shared manifest index and metrics file, making it easy to contrast the MiSeq-style gold preset with the R10.4 Fountain pipeline in the dashboard.
+Additional material covers the [CLI and GUI](docs/usage.md), [bundles](docs/bundles.md), [plugins](docs/plugins.md), [deployment](docs/deployment.md) and [roadmap](docs/product_strategy.md).
 
 ### Selecting Illumina profiles
 
@@ -147,7 +71,7 @@ handle personal or medical DNA data.
 
 ## Features
 
-- Gold preset bundle at `configs/gold.yaml` for a turnkey encode → simulate → decode pipeline with MiSeq-style coverage.
+- Experimental Gold preset at `configs/gold.yaml` for exploring a named channel.
 - Rich SequenceBatch manifests and oligo metadata for every encode step.
 - One-click HTML manifest export for dashboards, notebooks and quick-sharing demos.
 - Flet-based GUI with analysis plots and an enhanced 3D helix viewer.

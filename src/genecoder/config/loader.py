@@ -18,12 +18,8 @@ from genecoder.profiles.registry import (
 )
 from genecoder.simulators.batch_utils import load_coverage_distribution
 
-try:  # pragma: no cover - optional dependency
-    from jsonschema import Draft202012Validator
-    from jsonschema.exceptions import best_match
-except Exception:  # pragma: no cover - optional dependency
-    Draft202012Validator = None  # type: ignore[assignment]
-    best_match = None  # type: ignore[assignment]
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
 
 
 CONSTRAINT_ALIASES: dict[str, str] = {
@@ -128,7 +124,7 @@ def load_mapping_file(path: str | Path) -> Mapping[str, Any]:
         try:
             data = yaml_mod.safe_load(text)
         except Exception as exc:  # pragma: no cover
-            raise ValueError(f"Invalid config in {path}: {exc}") from exc
+            raise ValueError(f"Invalid YAML in {path}: {exc}") from exc
     if not isinstance(data, Mapping):
         raise ValueError("Config file must map keys to values")
     return dict(data)
@@ -161,7 +157,10 @@ def resolve_channel_profile_alias(alias: str) -> tuple[str, str]:
 
 
 def _schema_path() -> Path:
-    return Path(__file__).resolve().parents[3] / "configs" / "schema" / "bundle.schema.json"
+    root = Path(__file__).resolve().parents[2]
+    schema = Path("configs/schema/bundle.schema.json")
+    installed = root / schema
+    return installed if installed.is_file() else root.parent / schema
 
 
 def _augment_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -183,8 +182,6 @@ def _augment_schema(schema: dict[str, Any]) -> dict[str, Any]:
 
 
 def validate_bundle_document(config: Mapping[str, Any]) -> None:
-    if Draft202012Validator is None or best_match is None:
-        return
     schema = _augment_schema(json.loads(_schema_path().read_text(encoding="utf-8")))
     validator = Draft202012Validator(schema)
     error = best_match(validator.iter_errors(config))
@@ -270,12 +267,13 @@ def _normalize_simulators(items: Sequence[Any]) -> tuple[SimulatorStageConfig, .
 
 def load_channel_workflow_config(path: str | Path) -> ChannelWorkflowConfig:
     data = load_mapping_file(path)
-    # Validate against simulate contract from bundle schema.
-    validate_bundle_document({"encode": {"input_files": ["placeholder"], "method": "base4_direct"}, "simulate": data})
-
     sims_raw = data.get("simulators", [])
     if not isinstance(sims_raw, Sequence) or isinstance(sims_raw, (str, bytes, bytearray)):
         raise ValueError("'simulators' must be a list")
+    # Validate against simulate contract from bundle schema.
+    simulation = {k: v for k, v in data.items() if k not in {"input", "output"}}
+    validate_bundle_document({"encode": {"input_files": ["placeholder"], "method": "base4_direct"}, "simulate": simulation})
+
     simulators = _normalize_simulators(sims_raw)
 
     synth_section = data.get("synthesis", data.get("constraints", {}))

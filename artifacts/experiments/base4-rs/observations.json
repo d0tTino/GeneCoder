@@ -1,0 +1,166 @@
+{
+  "payload_sha256": "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108",
+  "cases": {
+    "clean": {
+      "seed": 40,
+      "fec": false,
+      "rates": {
+        "sub_prob": 0.0
+      },
+      "events": {
+        "substitutions": 0,
+        "insertions": 0,
+        "deletions": 0
+      },
+      "payload_substitution_positions": [],
+      "encoded_nt": 256,
+      "received_nt": 256,
+      "encoded_sequence_sha256": "44062e2d1705cf6c3d6a50d9a523bd8505f6c829d86aa5551d2cfd1e4252c798",
+      "received_sequence_sha256": "44062e2d1705cf6c3d6a50d9a523bd8505f6c829d86aa5551d2cfd1e4252c798",
+      "decoded_sha256": "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108",
+      "outcome": "exact"
+    },
+    "uncoded": {
+      "seed": 40,
+      "fec": false,
+      "rates": {
+        "sub_prob": 0.01
+      },
+      "events": {
+        "substitutions": 2,
+        "insertions": 0,
+        "deletions": 0
+      },
+      "payload_substitution_positions": [
+        132,
+        251
+      ],
+      "encoded_nt": 256,
+      "received_nt": 256,
+      "encoded_sequence_sha256": "44062e2d1705cf6c3d6a50d9a523bd8505f6c829d86aa5551d2cfd1e4252c798",
+      "received_sequence_sha256": "543b2378e9f915e1dfb4c1662e6232d095783a30f0dfc2d594970aafb2632f9e",
+      "decoded_sha256": "9893e7f3f17feb9d1a45dc1820cfb887b328ede1bd0eb191ba892be286c9693b",
+      "outcome": "different"
+    },
+    "protected": {
+      "seed": 40,
+      "fec": true,
+      "rates": {
+        "sub_prob": 0.01
+      },
+      "events": {
+        "substitutions": 2,
+        "insertions": 0,
+        "deletions": 0
+      },
+      "payload_substitution_positions": [
+        132,
+        251
+      ],
+      "encoded_nt": 296,
+      "received_nt": 296,
+      "encoded_sequence_sha256": "9ef4c49621585d769a21f00ece95bffcdf02eaf43c0e83d249f717b56a13ba54",
+      "received_sequence_sha256": "80558269f04914684f19113c610e4aa10b4ecc12a490cf7d1585dc4774492ff8",
+      "decoded_sha256": "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108",
+      "outcome": "exact"
+    },
+    "replay": {
+      "seed": 40,
+      "fec": true,
+      "rates": {
+        "sub_prob": 0.01
+      },
+      "events": {
+        "substitutions": 2,
+        "insertions": 0,
+        "deletions": 0
+      },
+      "payload_substitution_positions": [
+        132,
+        251
+      ],
+      "encoded_nt": 296,
+      "received_nt": 296,
+      "encoded_sequence_sha256": "9ef4c49621585d769a21f00ece95bffcdf02eaf43c0e83d249f717b56a13ba54",
+      "received_sequence_sha256": "80558269f04914684f19113c610e4aa10b4ecc12a490cf7d1585dc4774492ff8",
+      "decoded_sha256": "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108",
+      "outcome": "exact"
+    },
+    "overload": {
+      "seed": 40,
+      "fec": true,
+      "rates": {
+        "sub_prob": 1.0
+      },
+      "events": {
+        "substitutions": 296,
+        "insertions": 0,
+        "deletions": 0
+      },
+      "payload_substitution_positions": null,
+      "encoded_nt": 296,
+      "received_nt": 296,
+      "encoded_sequence_sha256": "9ef4c49621585d769a21f00ece95bffcdf02eaf43c0e83d249f717b56a13ba54",
+      "received_sequence_sha256": "08da58eaeb81916edbe15d894f652892734a68d5a006e1739eec573644f58a33",
+      "decoded_sha256": null,
+      "outcome": "decoder_failed"
+    },
+    "rare_deletion": {
+      "seed": 40,
+      "fec": false,
+      "rates": {
+        "del_prob": 1e-12
+      },
+      "events": {
+        "substitutions": 0,
+        "insertions": 0,
+        "deletions": 0
+      },
+      "payload_substitution_positions": null,
+      "encoded_nt": 256,
+      "received_nt": 256,
+      "encoded_sequence_sha256": "44062e2d1705cf6c3d6a50d9a523bd8505f6c829d86aa5551d2cfd1e4252c798",
+      "received_sequence_sha256": "44062e2d1705cf6c3d6a50d9a523bd8505f6c829d86aa5551d2cfd1e4252c798",
+      "decoded_sha256": "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108",
+      "outcome": "exact"
+    },
+    "deletion": {
+      "seed": 40,
+      "fec": false,
+      "rates": {
+        "del_prob": 0.01
+      },
+      "events": {
+        "substitutions": 0,
+        "insertions": 0,
+        "deletions": 3
+      },
+      "payload_substitution_positions": null,
+      "encoded_nt": 256,
+      "received_nt": 253,
+      "encoded_sequence_sha256": "44062e2d1705cf6c3d6a50d9a523bd8505f6c829d86aa5551d2cfd1e4252c798",
+      "received_sequence_sha256": "86f893976ce33af2fef13faf500b0936e8623adcec0d0dae15f4573dfd78bce6",
+      "decoded_sha256": null,
+      "outcome": "decoder_failed"
+    },
+    "insert_all": {
+      "seed": 40,
+      "fec": false,
+      "rates": {
+        "ins_prob": 1.0
+      },
+      "events": {
+        "substitutions": 0,
+        "insertions": 256,
+        "deletions": 0
+      },
+      "payload_substitution_positions": null,
+      "encoded_nt": 256,
+      "received_nt": 512,
+      "encoded_sequence_sha256": "44062e2d1705cf6c3d6a50d9a523bd8505f6c829d86aa5551d2cfd1e4252c798",
+      "received_sequence_sha256": "d8ced5590363c6dda9ee2ad7295e0516778d222b2e6ffdcfd8638f255ce0bf38",
+      "decoded_sha256": "f2ae930481c9a35cc514c8ee6348ff219092753fe65bacb5f899439a9e97101c",
+      "outcome": "different"
+    }
+  }
+}
